@@ -16,8 +16,8 @@
   "flags": {},
   "version": "This is auto replaced",
   "compatibility": {
-    "minimum": "12",
-    "verified": "12.331"
+    "minimum": "14",
+    "verified": "14.370"
   },
   "esmodules": ["./scripts/token-action-hud-shadowdark.min.js"],
   "scripts": [],
@@ -67,24 +67,20 @@
       {
         "id": "shadowdark",
         "type": "system",
-        "compatibility": [
-          {
-            "minimum": "3.3.0",
-            "verified": "3.3.1"
-          }
-        ]
+        "compatibility": {
+          "minimum": "4.1.0",
+          "verified": "4.1.2"
+        }
       }
     ],
     "requires": [
       {
         "id": "token-action-hud-core",
         "type": "module",
-        "compatibility": [
-          {
-            "minimum": "2.0",
-            "verified": "2.1.0"
-          }
-        ]
+        "compatibility": {
+          "minimum": "2.1",
+          "verified": "2.1.2"
+        }
       }
     ],
     "optional": [],

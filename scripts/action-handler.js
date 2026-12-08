@@ -85,7 +85,7 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 				// } else if (this.actorType === 'Light') {
 				//     this.#buildLightActions()
 			} else if (!this.actor) {
-				this.#buildGroupActions()
+				await this.#buildGroupActions()
 			}
 		}
 
@@ -94,7 +94,7 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 		 * @private
 		 */
 		async #buildCharacterActions() {
-			await Promise.all([
+			await this.#settle([
 				this.#buildAbilities(),
 				this.#buildSpells(),
 				this.#buildClassAbilities(),
@@ -110,7 +110,7 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 		 * @private
 		 */
 		async #buildNpcActions() {
-			await Promise.all([
+			await this.#settle([
 				this.#buildNPCAttacks(),
 				this.#buildNPCSpells(),
 				this.#buildNPCFeatures(),
@@ -123,7 +123,20 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 		 * @private
 		 */
 		async #buildGroupActions() {
-			await Promise.all([this.#buildAbilities()])
+			await this.#settle([this.#buildAbilities()])
+		}
+
+		/**
+		 * Wait for every section, so that one broken item does not take down the whole HUD
+		 * @private
+		 */
+		async #settle(sections) {
+			const results = await Promise.allSettled(sections)
+			for (const result of results) {
+				if (result.status === 'rejected') {
+					console.error('Token Action HUD Shadowdark |', result.reason)
+				}
+			}
 		}
 
 		#getActors() {
@@ -145,102 +158,35 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 			// Exit if no attacks exist
 			if (!attacks || attacks?.length === 0) return
 
-			const actionType = 'attack'
-
 			const meleeAttackActions = []
 			const rangedAttackActions = []
 
 			// Sort attacks by type
 			for (const attack of attacks) {
-				const isFinesse = attack.system.isFinesse ?? false
-				const strMod = this.actor?.system.abilities.str.mod ?? 0
-				const dexMod = this.actor?.system.abilities.dex.mod ?? 0
-				const weaponItemBonus = attack.system.bonuses?.attackBonus ?? 0
+				// handle versatile weapons
+				const hands = []
+				if (attack.system.damage.oneHanded) hands.push('1h')
+				if (attack.system.damage.twoHanded) hands.push('2h')
+				if (hands.length === 0) hands.push(attack.system.handedness)
 
-				if (attack.system.type === 'melee') {
-					const baseMeleeBonus = isFinesse ? Math.max(strMod, dexMod) : strMod
-					const meleeAttackBonus =
-						baseMeleeBonus +
-						(this.actor?.system.bonuses?.meleeAttackBonus ?? 0) +
-						weaponItemBonus
-					// handle versatile weapons
-					const hands = []
-					if (attack.system.damage.oneHanded) {
-						hands.push('1h')
-					}
-					if (attack.system.damage.twoHanded) {
-						hands.push('2h')
-					}
-					for (const handedness of hands) {
-						const name = `${attack.name}
-                            ${(attack.system.isVersatile)
-								? ` ${handedness.toUpperCase()}`
-								: ''
-							}`
+				for (const handedness of hands) {
+					const name = attack.system.isVersatile
+						? `${attack.name} ${handedness.toUpperCase()}`
+						: attack.name
+
+					if (attack.system.type === 'melee') {
 						meleeAttackActions.push(
-							new Action(attack, actionType, {
-								name,
-								range: this.showAttackRanges
-									? 'close'
-									: undefined,
-								handedness,
-								info1: {
-									text: coreModule.api.Utils.getModifier(meleeAttackBonus),
-									title: `${game.i18n.localize('SHADOWDARK.item.effect.predefined_effect.meleeAttackBonus')}: ${coreModule.api.Utils.getModifier(meleeAttackBonus)}`
-								}
-							})
+							await this.#getAttackAction(attack, name, handedness, 'melee')
 						)
-						// Duplicate melee weapons that can be thrown, adding a 'thrown' icon to them.
+						// Duplicate melee weapons that can be thrown
 						if (attack.system.isThrown) {
-							const baseThrownBonus = isFinesse ? Math.max(strMod, dexMod) : dexMod
-							const thrownAttackBonus =
-								baseThrownBonus +
-								(this.actor?.system.bonuses?.rangedAttackBonus ?? 0) +
-								weaponItemBonus
 							rangedAttackActions.push(
-								new Action(attack, actionType, {
-									name,
-									range: this.showAttackRanges
-										? attack.system.range
-										: undefined,
-									handedness,
-									info1: {
-										text: coreModule.api.Utils.getModifier(thrownAttackBonus),
-										title: `${game.i18n.localize('SHADOWDARK.item.effect.predefined_effect.rangedAttackBonus')}: ${coreModule.api.Utils.getModifier(thrownAttackBonus)}`
-									}
-								})
+								await this.#getAttackAction(attack, name, handedness, 'ranged')
 							)
 						}
-					}
-				} else if (attack.system.type === 'ranged') {
-					const baseRangedBonus = isFinesse ? Math.max(strMod, dexMod) : dexMod
-					const rangedAttackBonus =
-						baseRangedBonus +
-						(this.actor?.system.bonuses?.rangedAttackBonus ?? 0) +
-						weaponItemBonus
-					const hands = []
-					if (attack.system.damage.oneHanded) {
-						hands.push('1h')
-					}
-					if (attack.system.damage.twoHanded) {
-						hands.push('2h')
-					}
-					for (const handedness of hands) {
+					} else if (attack.system.type === 'ranged') {
 						rangedAttackActions.push(
-							new Action(attack, actionType, {
-								name: `${attack.name}
-										${(attack.system.isVersatile)
-										? ` ${handedness.toUpperCase()}`
-										: ''}`,
-								range: this.showAttackRanges
-									? attack.system.range
-									: undefined,
-								handedness,
-								info1: {
-									text: coreModule.api.Utils.getModifier(rangedAttackBonus),
-									title: `${game.i18n.localize('SHADOWDARK.item.effect.predefined_effect.rangedAttackBonus')} ${coreModule.api.Utils.getModifier(rangedAttackBonus)}`
-								}
-							})
+							await this.#getAttackAction(attack, name, handedness, 'ranged')
 						)
 					}
 				}
@@ -263,6 +209,46 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 				}
 				this.addGroup(rangedGroupData, GROUP.attacks)
 				this.addActions(rangedAttackActions, rangedGroupData)
+			}
+		}
+
+		async #getAttackAction(weapon, name, handedness, attackType) {
+			const config = {
+				actorUuid: this.actor.uuid,
+				itemUuid: weapon.uuid,
+				attack: { handedness, type: attackType }
+			}
+			const bonus = await this.#getRollBonus('attack', config)
+			const label = game.i18n.localize(
+				`SHADOWDARK.item.effect.predefined_effect.${attackType}AttackBonus`
+			)
+
+			return new Action(weapon, 'attack', {
+				name,
+				range: this.showAttackRanges
+					? (attackType === 'melee' ? 'close' : weapon.system.range)
+					: undefined,
+				handedness,
+				attackType,
+				info1: bonus ? { text: bonus, title: `${label}: ${bonus}` } : null
+			})
+		}
+
+		/**
+		 * Ask the system which bonus a roll would use, so talents and effects are included
+		 * @private
+		 * @param {string} type   'attack' or 'spell'
+		 * @param {object} config Roll config passed to the system's generator
+		 * @returns {string}      e.g. '+3', or '' if it could not be calculated
+		 */
+		async #getRollBonus(type, config) {
+			try {
+				await this.actor.system.rollConfigGenerators[type](config)
+				if (!config.mainRoll) return ''
+				return String(config.mainRoll.bonus ?? '').replace(/\s+/g, '') || '+0'
+			} catch (error) {
+				console.warn('Token Action HUD Shadowdark |', error)
+				return ''
 			}
 		}
 
@@ -299,202 +285,170 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 		 * Build spells
 		 */
 		async #buildSpells() {
-			const actionType = 'spell'
+			const spells = this.actor?.itemTypes.Spell ?? []
 
-			const spells = this.actor?.itemTypes.Spell
+			const activeTiers = [
+				...new Set(spells.map((item) => item.system.tier))
+			].sort((a, b) => a - b)
 
-			if (spells.length > 0) {
-				const activeTiers = [
-					...new Set(spells.map((item) => item.system.tier))
-				]
-
-				for (const tier of activeTiers) {
-					const tierGroupId = `tier${tier}`
-					const tierGroupName = `${coreModule.api.Utils.i18n(
-						ACTION_TYPE.tier
-					)} ${tier}`
-
-					const tierGroupData = {
-						id: tierGroupId,
-						name: tierGroupName,
-						type: 'system-derived'
-					}
-
-					const activeSpells = this.hideLost
-						? spells.filter(
-							(spell) =>
-								spell.system.tier === tier &&
-								!spell.system.lost
-						)
-						: spells.filter((spell) => spell.system.tier === tier)
-					const spellActions = await Promise.all(activeSpells.map(async (spell) => {
-						const ability = await this.actor.system._getSpellcastingAbility(spell.uuid)
-						const spellBonus = (this.actor?.system.abilities[ability]?.mod ?? 0) +
-							(this.actor.system.bonuses?.spellcastingCheckBonus ?? 0)
-						return new Action(spell, actionType, {
-							info1: {
-								text: coreModule.api.Utils.getModifier(spellBonus),
-								title: game.i18n.localize('SHADOWDARK.item.effect.predefined_effect.spellCastingBonus')
-							},
-							range: this.showSpellRanges
-								? spell.system.range
-								: undefined,
-							cssClass: spell.system.lost
-								? 'tah-shadowdark-lost'
-								: ''
-						})
-					}))
-					this.addGroup(tierGroupData, GROUP.spells)
-					this.addActions(spellActions, tierGroupData)
+			for (const tier of activeTiers) {
+				const tierGroupData = {
+					id: `tier${tier}`,
+					name: `${coreModule.api.Utils.i18n(ACTION_TYPE.tier)} ${tier}`,
+					type: 'system-derived'
 				}
-			}
 
-			const wands = this.actor?.itemTypes.Wand.filter(
-				(wand) =>
-					wand.system.class.includes(this.actor?.system.class) ||
-					this.actor.itemTypes.Talent.find(
-						(t) => t.name === 'Magical Dabbler'
-					)
-			)
-			const usableWands = this.hideLost
-				? wands.filter(
-					(wand) => !wand.system.lost && !wand.system.stashed
+				const activeSpells = spells.filter(
+					(spell) => spell.system.tier === tier && !(this.hideLost && spell.system.lost)
 				)
-				: wands
-			if (usableWands.length > 0) {
-				const wandGroupData = {
-					id: 'spells_wands',
-					name: coreModule.api.Utils.i18n(ACTION_TYPE.wands),
-					type: 'system-derived'
+				const spellActions = []
+				for (const spell of activeSpells) {
+					const ability = await this.#getSpellAbility(spell)
+					const bonus = ability
+						? await this.#getRollBonus('spell', {
+							itemUuid: spell.uuid,
+							cast: { spellUuid: spell.uuid, ability }
+						})
+						: ''
+					spellActions.push(new Action(spell, 'spell', {
+						info1: this.#getSpellBonusInfo(bonus),
+						range: this.showSpellRanges ? spell.system.range : undefined,
+						cssClass: spell.system.lost ? 'tah-shadowdark-lost' : '',
+						spellUuid: spell.uuid
+					}))
 				}
-
-				const wandActions = await Promise.all(usableWands.map(async (wand) => {
-					const ability = await this.actor.system._getSpellcastingAbility(wand.uuid)
-					const spellBonus = (this.actor?.system.abilities[ability]?.mod ?? 0) +
-						(this.actor.system.bonuses?.spellcastingCheckBonus ?? 0)
-					return new Action(wand, actionType, {
-						name: wand.system.spellName,
-						info1: {
-							text: coreModule.api.Utils.getModifier(spellBonus),
-							title: game.i18n.localize('SHADOWDARK.item.effect.predefined_effect.spellCastingBonus')
-						},
-						icon2: this.#getWandScrollIcon('wand'),
-						range: this.showSpellRanges
-							? wand.system.range
-							: undefined,
-						cssClass: wand.system.lost ? 'tah-shadowdark-lost' : ''
-					})
-				}))
-				this.addGroup(wandGroupData, GROUP.spells)
-				this.addActions(wandActions, wandGroupData)
+				this.addGroup(tierGroupData, GROUP.spells)
+				this.addActions(spellActions, tierGroupData)
 			}
 
-			const scrolls = this.actor?.itemTypes.Scroll.filter(
-				(scroll) =>
-					scroll.system.class.includes(this.actor?.system.class) ||
-					this.actor.itemTypes.Talent.find(
-						(t) => t.name === 'Magical Dabbler'
-					)
-			)
-			const usableScrolls = scrolls.filter(
-				(scroll) => !scroll.system.stashed
-			)
-			if (usableScrolls.length > 0) {
-				const scrollGroupData = {
-					id: 'spells_scrolls',
-					name: coreModule.api.Utils.i18n(ACTION_TYPE.scrolls),
-					type: 'system-derived'
-				}
+			await this.#buildItemSpells('Wand', 'spells_wands', ACTION_TYPE.wand, 'wand')
+			await this.#buildItemSpells('Scroll', 'spells_scrolls', ACTION_TYPE.scroll, 'scroll')
+		}
 
-				const scrollActions = await Promise.all(usableScrolls.map(async (scroll) => {
-					const ability = await this.actor.system._getSpellcastingAbility(scroll.uuid)
-					const spellBonus = (this.actor?.system.abilities[ability]?.mod ?? 0) +
-						(this.actor.system.bonuses?.spellcastingCheckBonus ?? 0)
-					return new Action(scroll, actionType, {
-						name: scroll.system.spellName,
-						info1: {
-							text: coreModule.api.Utils.getModifier(spellBonus),
-							title: game.i18n.localize('SHADOWDARK.item.effect.predefined_effect.spellCastingBonus')
-						},
-						icon2: this.#getWandScrollIcon('scroll'),
-						range: this.showSpellRanges
-							? scroll.system.range
-							: undefined
+		/**
+		 * Build spells cast from wands and scrolls
+		 * @private
+		 */
+		async #buildItemSpells(itemType, groupId, groupName, iconKey) {
+			if (!this.actor?.system.canUseMagicItems) return
+
+			const items = this.actor.itemTypes[itemType].filter(
+				(item) => !item.system.stashed && item.system.isIdentified
+			)
+
+			const actions = []
+			for (const item of items) {
+				// A wand holds a list of spells, a scroll holds a single one
+				const entries = itemType === 'Wand'
+					? item.system.spells.map((s) => ({ uuid: s.uuid, lost: s.lost || item.system.broken }))
+					: [{ uuid: item.system.spellUuid, lost: false }]
+
+				for (const entry of entries) {
+					if (!entry.uuid || (this.hideLost && entry.lost)) continue
+					const spell = await fromUuid(entry.uuid)
+					if (!spell) continue
+
+					// Skip spells this character is not able to cast
+					const ability = await this.#getSpellAbility(spell)
+					if (!ability) continue
+
+					const bonus = await this.#getRollBonus('spell', {
+						itemUuid: item.uuid,
+						cast: { spellUuid: spell.uuid, ability }
 					})
-				}))
+					actions.push(new Action(item, 'spell', {
+						id: `spell-${item.id}-${spell.id}`,
+						name: spell.name,
+						info1: this.#getSpellBonusInfo(bonus),
+						icon2: this.#getWandScrollIcon(iconKey),
+						range: this.showSpellRanges ? spell.system.range : undefined,
+						cssClass: entry.lost ? 'tah-shadowdark-lost' : '',
+						spellUuid: spell.uuid
+					}))
+				}
+			}
+			if (actions.length === 0) return
 
-				this.addGroup(scrollGroupData, GROUP.spells)
-				this.addActions(scrollActions, scrollGroupData)
+			const groupData = {
+				id: groupId,
+				name: coreModule.api.Utils.i18n(groupName),
+				type: 'system-derived'
+			}
+			this.addGroup(groupData, GROUP.spells)
+			this.addActions(actions, groupData)
+		}
+
+		async #getSpellAbility(spell) {
+			// The system raises an error notification for spells without a class
+			if (!spell.system.class?.length) return ''
+			return await this.actor.system._getSpellcastingAbility(spell.uuid, true)
+		}
+
+		#getSpellBonusInfo(bonus) {
+			if (!bonus) return null
+			return {
+				text: bonus,
+				title: game.i18n.localize('SHADOWDARK.item.effect.predefined_effect.spellCastingBonus')
 			}
 		}
 
 		/**
-		 * Build spells
+		 * Build NPC spells
 		 */
-		#buildNPCSpells() {
-			const spells = this.actor?.itemTypes['NPC Spell']
+		async #buildNPCSpells() {
+			const spells = this.actor?.itemTypes.Spell
 
 			if (!spells || spells?.length === 0) return
 
-			const actionType = 'npcSpell'
-
-			const spellActions = [
-				...(this.hideLost
-					? spells.filter((a) => !a.system?.lost)
-					: spells)
-			].map((c) => {
-				return new Action(c, actionType, {
-					info1: {
-						text: coreModule.api.Utils.getModifier(this.actor.system?.spellcastingBonus),
-						title: game.i18n.localize('SHADOWDARK.item.effect.predefined_effect.spellCastingBonus')
-					},
-					cssClass: c.system?.lost ? 'tah-shadowdark-lost' : ''
+			const spellActions = []
+			for (const spell of spells) {
+				if (this.hideLost && spell.system.lost) continue
+				const bonus = await this.#getRollBonus('spell', {
+					itemUuid: spell.uuid,
+					cast: { spellUuid: spell.uuid }
 				})
-			})
+				spellActions.push(new Action(spell, 'npcSpell', {
+					info1: this.#getSpellBonusInfo(bonus),
+					cssClass: spell.system.lost ? 'tah-shadowdark-lost' : '',
+					spellUuid: spell.uuid
+				}))
+			}
 			this.addActions(spellActions, GROUP.spells)
 		}
 
 		/**
 		 * Build class abilities (e.g. bard presence and ranger herbalism)
 		 */
-		// async #buildClassAbilities (actionGroup, talentName, groupName) {
 		async #buildClassAbilities() {
 			const actionType = 'classAbility'
-			const classAbilities = this.actor?.itemTypes['Class Ability']
+			const classAbilities = this.actor?.itemTypes['Class Ability'] ?? []
+			const ungrouped = game.i18n.localize('SHADOWDARK.sheet.abilities.ungrouped.label')
+			const getGroupName = (ab) => ab.system.group || ungrouped
 
-			if (classAbilities.length > 0) {
-				const activeGroups = [
-					...new Set(classAbilities.map((item) => item.system.group))
-				]
-
-				for (const g of activeGroups) {
-					const groupData = {
-						id: g.slugify(),
-						name: g,
-						type: 'system'
-					}
-
-					const activeAbilities = this.hideLost
-						? classAbilities.filter(
-							(ab) => ab.system.group === g && !ab.system.lost
-						)
-						: classAbilities.filter((ab) => ab.system.group === g)
-					const abilityActions = await Promise.all(activeAbilities.map(async (ab) => {
-						const ability = (ab.system?.ability)
-						const abBonus = this.actor?.system.abilities[ability].mod
-						return new Action(ab, actionType, {
-							info1: {
-								text: coreModule.api.Utils.getModifier(abBonus),
-								title: game.i18n.localize('SHADOWDARK.dialog.item_roll.ability_bonus')
-							},
-							cssClass: ab.system.lost
-								? 'tah-shadowdark-lost'
-								: ''
-						})
-					}))
-					this.addGroup(groupData, GROUP.classAbilities)
-					this.addActions(abilityActions, groupData)
+			for (const g of new Set(classAbilities.map(getGroupName))) {
+				const groupData = {
+					id: g.slugify(),
+					name: g,
+					type: 'system'
 				}
+
+				const abilityActions = classAbilities
+					.filter((ab) => getGroupName(ab) === g && !(this.hideLost && ab.system.lost))
+					.map((ab) => {
+						// Not every class ability is tied to a stat
+						const mod = this.actor.system.abilities[ab.system.ability]?.mod
+						return new Action(ab, actionType, {
+							info1: (mod === undefined)
+								? null
+								: {
+									text: coreModule.api.Utils.getModifier(mod),
+									title: game.i18n.localize('SHADOWDARK.dialog.item_roll.ability_bonus')
+								},
+							cssClass: ab.system.lost ? 'tah-shadowdark-lost' : ''
+						})
+					})
+				this.addGroup(groupData, GROUP.classAbilities)
+				this.addActions(abilityActions, groupData)
 			}
 		}
 
@@ -614,10 +568,10 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 			)) {
 				if (!light.system.light.remainingSecs) continue
 				if (this.hideLantern) {
-					if (light.name === 'Oil, Flask') {
+					if (getOriginalName(light) === 'Oil, Flask') {
 						if (
 							this.actor?.itemTypes.Basic.some(
-								(item) => item.name === 'Lantern'
+								(item) => getOriginalName(item) === 'Lantern'
 							)
 						) {
 							lights.push(light)
@@ -661,47 +615,30 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 			// Sort attacks by type
 			for (const attack of attacks) {
 				const ranges = attack.system.ranges
-				if (ranges.includes('close')) {
-					meleeAttackActions.push(
-						new Action(attack, 'npcAttack', {
-							name: coreModule.api.Utils.capitalize(attack.name),
-							info1: {
-								text: coreModule.api.Utils.getModifier(attack.system.bonuses.attackBonus),
-								title: game.i18n.localize('SHADOWDARK.item.npc_attack_bonus')
-							},
-							range: this.showAttackRanges ? 'close' : undefined
-						})
-					)
+				// Longest non-melee range of the attack, if any
+				const maxRange = ['far', 'doubleNear', 'near', 'nearLine']
+					.find((range) => ranges.includes(range))
+				const isMelee = ranges.includes('close') || !maxRange
 
-					// Duplicate melee weapons that can be thrown, adding a 'thrown' icon to them.
-					if (ranges.includes('near') || ranges.includes('far')) {
-						const maxRange = ranges.includes('far') ? 'far' : 'near'
-						rangedAttackActions.push(
-							new Action(attack, 'npcAttack', {
-								icon2: this.#getThrownIcon(),
-								name: coreModule.api.Utils.capitalize(attack.name),
-								info1: {
-									text: coreModule.api.Utils.getModifier(attack.system.bonuses.attackBonus),
-									title: game.i18n.localize('SHADOWDARK.item.npc_attack_bonus')
-								},
-								range: this.showAttackRanges
-									? maxRange
-									: undefined
-							})
-						)
-						continue
-					}
-				} else if (ranges.includes('near') || ranges.includes('far')) {
-					const maxRange = ranges.includes('far') ? 'far' : 'near'
+				const getAction = (range, icon2) => {
+					const bonus = coreModule.api.Utils.getModifier(attack.system.bonuses.attackBonus)
+					return new Action(attack, 'npcAttack', {
+						name: coreModule.api.Utils.capitalize(attack.name),
+						info1: {
+							text: bonus,
+							title: game.i18n.localize('SHADOWDARK.item.npc_attack_bonus')
+						},
+						range: this.showAttackRanges ? range : undefined,
+						attackRange: range,
+						icon2
+					})
+				}
+
+				if (isMelee) meleeAttackActions.push(getAction('close'))
+				if (maxRange) {
+					// Melee attacks that can also be thrown get a 'thrown' icon
 					rangedAttackActions.push(
-						new Action(attack, 'npcAttack', {
-							name: coreModule.api.Utils.capitalize(attack.name),
-							info1: {
-								text: coreModule.api.Utils.getModifier(attack.system.bonuses.attackBonus),
-								title: game.i18n.localize('SHADOWDARK.item.npc_attack_bonus')
-							},
-							range: this.showAttackRanges ? maxRange : undefined
-						})
+						getAction(maxRange, isMelee ? this.#getThrownIcon() : undefined)
 					)
 				}
 			}
@@ -774,17 +711,22 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 	}
 
 	function _getRangeIcon(range) {
-		const title = CONFIG.SHADOWDARK.RANGES[range] ?? ''
+		const key = CONFIG.SHADOWDARK.SPELL_RANGES[range] ?? CONFIG.SHADOWDARK.RANGES[range]
+		const title = key ? game.i18n.localize(key) : ''
 		const icon = ICON[range]
 		return icon ? `<i class='${icon}' title='${title}'></i>` : ''
+	}
+
+	function getOriginalName(item) {
+		return item.flags?.babele?.originalName ?? item.name
 	}
 
 	class Action {
 		constructor(item, actionType, options) {
 			// NOTE: The action ID must be unique across groups
 			// Ex. actions in buildLight and buildAttack may reference the same item in buildInventory
-			this.id = `${actionType}-${item.id}${options?.handedness ? `-${options?.handedness}` : ''
-				}`
+			this.id = options?.id ??
+				`${actionType}-${item.id}${options?.handedness ? `-${options.handedness}` : ''}`
 			this.name = options?.name || item.name
 			this.img = coreModule.api.Utils.getImage(item)
 			this.icon1 = _getRangeIcon(options?.range)
@@ -792,7 +734,9 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 			this.cssClass = options?.cssClass
 			this.system = { actionType, actionId: item.id }
 			this.info1 = options?.info1
-			if (options?.handedness) this.system.handedness = options.handedness
+			for (const key of ['handedness', 'attackType', 'attackRange', 'spellUuid']) {
+				if (options?.[key]) this.system[key] = options[key]
+			}
 		}
 	}
 })
