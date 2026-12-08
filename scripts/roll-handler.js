@@ -88,21 +88,51 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 			const actionId = system.actionId
 			const weaponUuid = actor.items.get(actionId)?.uuid
 			const config = {
-				handedness: system?.handedness,
+				attack: {
+					handedness: system.handedness,
+					// a thrown melee weapon is rolled as a ranged attack
+					type: system.attackType
+				},
 				skipPrompt: event.shiftKey
 			}
 			await actor.system.rollAttack(weaponUuid, config)
 		}
 
 		async #handleNPCAttackAction(event, actor, system) {
-			const actionId = system.actionId
-			const attackUuid = actor.items.get(actionId)?.id
-			const config = { skipPrompt: event.shiftKey }
-			await actor.system.rollAttack(attackUuid, config)
+			const attack = actor.items.get(system.actionId)
+			if (!attack) return
+			const config = {
+				attack: { range: system.attackRange },
+				skipPrompt: event.shiftKey
+			}
+			if (await actor.system.rollAttack(attack.id, config) === false) return
 
-			const rollMode = Utils.getSetting('hideNPCFeatures') ? 'selfroll' : undefined
-			const feature = actor.items.find((i) => i.type === 'NPC Feature' && i.name === actor.items.get(actionId).name)
-			await feature?.displayCard({ rollMode })
+			// Features listed as attack features are already part of the system's attack card
+			const special = (attack.system.damage?.special ?? '')
+				.split(',')
+				.map((name) => name.trim().toLowerCase())
+			if (special.includes(attack.name.toLowerCase())) return
+
+			const feature = actor.items.find((i) => i.type === 'NPC Feature' && i.name === attack.name)
+			if (feature) await this.#showCard(feature, Utils.getSetting('hideNPCFeatures'))
+		}
+
+		/**
+		 * Post an item card to chat
+		 * @private
+		 * @param {object} item     The item
+		 * @param {boolean} hidden  Whether only the current user should see it
+		 */
+		async #showCard(item, hidden = false) {
+			if (!hidden) return await shadowdark.chat.showItemCard(item.uuid)
+
+			const chatData = {
+				content: await item.system.render({ expanded: true }),
+				speaker: ChatMessage.getSpeaker({ actor: item.actor }),
+				flags: { 'core.canPopout': true }
+			}
+			ChatMessage.applyMode(chatData, 'self')
+			await ChatMessage.create(chatData)
 		}
 
 		/**
@@ -112,10 +142,8 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 		* @param {object} system   Data for the action
 		*/
 		async #handleSpecialAttackAction(actor, system) {
-			const actionId = system.actionId
-			const rollMode = Utils.getSetting('hideNPCFeatures') ? 'selfroll' : undefined
-			const item = actor.items.get(actionId)
-			await item?.displayCard({ rollMode })
+			const item = actor.items.get(system.actionId)
+			if (item) await this.#showCard(item, Utils.getSetting('hideNPCFeatures'))
 		}
 
 		/**
@@ -139,10 +167,14 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 		 * @param {object} system   Data for the action
 		 */
 		async #handleSpellAction(event, actor, system) {
-			const actionId = system.actionId
-			const spellUuid = actor.items.get(actionId)?.uuid
-			const config = { skipPrompt: event.shiftKey }
-			await actor.system.castSpell(spellUuid, config)
+			const itemUuid = actor.items.get(system.actionId)?.uuid
+			if (!itemUuid) return
+			const config = {
+				// the wand or scroll being used, or the spell itself
+				itemUuid,
+				skipPrompt: event.shiftKey
+			}
+			await actor.system.castSpell(system.spellUuid, config)
 		}
 
 		/**
@@ -167,10 +199,8 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 		 * @param {object} system   Data for the action
 		 */
 		async #handleNPCFeature(actor, system) {
-			const actionId = system.actionId
-			const feature = actor.items.get(actionId)
-			const rollMode = Utils.getSetting('hideNPCFeatures') ? 'selfroll' : undefined
-			await feature?.displayCard({ rollMode })
+			const feature = actor.items.get(system.actionId)
+			if (feature) await this.#showCard(feature, Utils.getSetting('hideNPCFeatures'))
 		}
 
 		/**
@@ -195,9 +225,8 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 		 * @param {object} system   Data for the action
 		 */
 		async #handleItemAction(actor, system) {
-			const actionId = system.actionId
-			const item = actor.items.get(actionId)
-			await item.displayCard()
+			const item = actor.items.get(system.actionId)
+			if (item) await this.#showCard(item)
 		}
 
 		/**
@@ -207,9 +236,11 @@ Hooks.once('tokenActionHudCoreApiReady', async (coreModule) => {
 		 * @param {object} system   Data for the action
 		 */
 		async #handleLightAction(actor, system) {
-			const actionId = system.actionId
-			const light = actor.items.get(actionId)
-			await actor.toggleLight(!light.system.light.active, actionId)
+			const light = actor.items.get(system.actionId)
+			if (!light) return
+			// Same path as the character sheet: item state, token light, chat and light tracker
+			await actor.sheet._toggleLightSource(light)
+			Hooks.callAll('forceUpdateTokenActionHud')
 		}
 	}
 })
